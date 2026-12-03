@@ -1,0 +1,8 @@
+flask
+sqlalchemy>=2.0
+psycopg[binary]
+redis
+python-dotenv
+requests
+gunicorn
+pytest
