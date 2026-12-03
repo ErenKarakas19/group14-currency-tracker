@@ -57,6 +57,23 @@ Notlar (Data):
 5. `tests/test_data.py` — SQLite in-memory ile CRUD ve kısıt testleri.
 6. Rapor: ER/entity açıklaması, ORM init + sorgu kod parçası.
 
+### Data katmanı — yayın (Render) için zorunlu kurallar
+Uygulama Render'da gunicorn ile, birden fazla thread'de ve uyuyup uyanan bir ortamda çalışacak. Bu kurallara uyulmazsa lokalde çalışıp yayında bozulur.
+
+1. **Bağlantı adresi koda yazılmaz.** Engine her zaman `Config.DATABASE_URL`'den oluşturulur (`from app.config import Config`). Render'ın verdiği `postgres://` adresi `config.py` içinde otomatik düzeltiliyor.
+2. **Engine ayarı:** `create_engine(Config.DATABASE_URL, pool_pre_ping=True, pool_size=5, max_overflow=5)`. `pool_pre_ping` uyku sonrası kopan bağlantıları yeniler. SQLite URL'sinde pool parametreleri verilmez.
+3. **Session:** Global/paylaşılan session yok. Her repository fonksiyonu kendi session'ını açar ve kapatır (`with SessionLocal() as session:` + `session.commit()`; hata olursa rollback).
+4. **`init_db()` idempotent olmalı:** `Base.metadata.create_all(engine)` + tablo boşsa örnek veri (seed). Uygulama her başladığında `create_app()` bunu otomatik çağırıyor; ikinci çalıştırmada veri **tekrar eklenmemeli**.
+5. **Modeller ve kısıtlar:**
+   - `Currency.code`: `String(3)`, unique, not null · `name`: `String(64)`, not null
+   - `ExchangeRate.rate`: `Numeric(18, 6)`, not null · `timestamp`: `DateTime(timezone=True)`, not null, varsayılan UTC şimdi
+   - `CheckConstraint("rate > 0")`, `CheckConstraint("base_currency_id <> target_currency_id")`
+   - Index: `(base_currency_id, target_currency_id, timestamp)` — geçmiş ve son kur sorguları için
+6. **Zaman hep UTC.** Dönerken ISO 8601 + `Z` (`2026-12-03T13:00:00Z`). SQLite tz bilgisini kaybeder; tz'siz gelen değeri UTC kabul et.
+7. **Sadece standart SQL tipleri** (JSONB, ARRAY vb. yok): testler SQLite in-memory ile, yayın PostgreSQL ile çalışacak.
+8. **N+1 sorgu yok:** `get_latest_rates` tek sorguda (her hedef için max timestamp alt sorgusu) yapılmalı.
+9. **Testler:** `tests/test_data.py` — SQLite in-memory ile CRUD, kısıt ihlali (negatif kur, aynı base/target, tekrar eden kod) ve `init_db()`'nin iki kez çalıştırılınca veri çoğaltmadığı.
+
 ## 2. API — Eren Karakaş
 1. `app/api/routes.py` (`api_bp`):
    - `GET /api/currencies` · `POST /api/currencies`
