@@ -1,4 +1,4 @@
-"""API katmanı (REST, Flask) — sorumlu: Eren Karakaş."""
+"""API layer (REST, Flask). Owner: Eren Karakaş."""
 from .routes import api_bp
 from .errors import register_error_handlers
 

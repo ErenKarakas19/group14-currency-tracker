@@ -1,8 +1,9 @@
-"""API'nin Data ve Messaging katmanlarına eriştiği tek nokta.
+"""Single access point from the API layer to the Data and Messaging layers.
 
-- app.data.repository (Nedim) ve app.messaging.publisher (Yağız) hazırsa onları kullanır.
-- Henüz yoksa aynı sözleşmeye uyan mock'larla çalışır; modül eklenince otomatik geçer.
-- Testlerde set_repository / set_publisher ile değiştirilebilir.
+- Uses app.data.repository and app.messaging.publisher when they exist.
+- Otherwise falls back to mocks that follow the same contract; switches automatically
+  once the real modules are added.
+- Tests can replace them with set_repository / set_publisher.
 """
 import importlib
 import logging
@@ -17,7 +18,7 @@ def _try_import(module_name):
     try:
         return importlib.import_module(module_name)
     except ModuleNotFoundError as e:
-        if e.name == module_name:  # sadece modülün kendisi yoksa mock'a düş
+        if e.name == module_name:  # fall back only if the module itself is missing
             return None
         raise
 
@@ -37,7 +38,7 @@ def get_repository():
 
 
 def get_publisher():
-    """Kur güncellemesini yayınlayan fonksiyonu döndürür: publish(rate: dict) -> None."""
+    """Return the function that publishes a rate update: publish(rate: dict) -> None."""
     global _publisher
     if _publisher is None:
         module = _try_import("app.messaging.publisher")

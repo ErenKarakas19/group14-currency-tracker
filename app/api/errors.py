@@ -1,6 +1,6 @@
-"""Tek tip JSON hata formatı ve hata handler'ları.
+"""Unified JSON error format and error handlers.
 
-Tüm hatalar şu biçimde döner:
+All errors are returned in this shape:
     {"error": {"code": "VALIDATION_ERROR", "message": "...", "details": {...}}}
 """
 import logging
@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class APIError(Exception):
-    """İstemciye anlamlı bir hata döndürmek için fırlatılan temel exception."""
+    """Base exception raised to return a meaningful error to the client."""
 
     def __init__(self, status_code, code, message, details=None):
         super().__init__(message)
@@ -51,7 +51,7 @@ def register_error_handlers(app):
 
     @app.errorhandler(HTTPException)
     def handle_http_exception(err):
-        # 404 (bilinmeyen URL), 405 (yanlış method) vb. de JSON dönsün
+        # 404 (unknown URL), 405 (wrong method) etc. are returned as JSON too
         code = (err.name or "HTTP_ERROR").upper().replace(" ", "_")
         return error_response(err.code, code, err.description)
 
