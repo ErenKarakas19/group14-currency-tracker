@@ -21,8 +21,7 @@ def published():
 def client(published):
     dependencies.set_repository(MockRepository())
     dependencies.set_publisher(published.append)
-    app = create_app()
-    app.config["TESTING"] = True
+    app = create_app({"TESTING": True, "INIT_DB": False})
     yield app.test_client()
     dependencies.set_repository(None)
     dependencies.set_publisher(None)
