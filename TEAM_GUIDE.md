@@ -20,6 +20,7 @@ Teslim: **8 Aralık 23:59** · Sunum: 9–10 Aralık (sıra rastgele, iki gün d
 ```python
 # app/data/repository.py  (Data)
 list_currencies() -> list[dict]
+get_currency(code: str) -> dict | None
 create_currency(code: str, name: str) -> dict
 get_latest_rates(base: str) -> list[dict]
 get_rate(base: str, target: str) -> dict | None
@@ -35,7 +36,15 @@ stream_bp   # Blueprint → GET /api/stream (SSE)
 # app/api/routes.py  (API)
 api_bp      # Blueprint → /api/...
 ```
+Para birimi nesnesi: `{"code": "USD", "name": "US Dollar"}`
 Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026-12-03T13:00:00Z"}`
+
+Notlar (Data):
+- Kodlar API'ye her zaman BÜYÜK harf ve doğrulanmış gelir; validation API'de yapılıyor.
+- `get_history` içindeki `start`/`end` değerleri UTC `datetime` nesnesidir (veya None); sonuç eskiden yeniye sıralı olmalı.
+- `get_latest_rates(base)`: o baz için her hedef para biriminin en son kuru, hedef koduna göre sıralı.
+- `rate` float olarak dönmeli (Numeric -> float), `timestamp` ISO 8601 + "Z".
+- Referans davranış için `app/api/mocks.py` (MockRepository) aynı sözleşmeyi uygular.
 
 ## 1. Data — Nedim Ulaç Soyyiğit (öncelikli, hedef: 4 Aralık akşamı)
 1. `app/data/db.py` — `engine`, `SessionLocal`, `Base` (DeclarativeBase), `init_db()` (tabloları oluşturur).
@@ -43,10 +52,27 @@ Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026
    - `Currency`: id, code (3 harf, unique), name, created_at
    - `ExchangeRate`: id, base_currency_id (FK), target_currency_id (FK), rate (Numeric), timestamp (index)
    - İlişki: Currency 1–N ExchangeRate; kısıtlar: rate > 0, base ≠ target
-3. `app/data/repository.py` — sözleşmedeki 6 fonksiyon; dict döndürür, session'ı kendisi açıp kapatır.
+3. `app/data/repository.py` — sözleşmedeki 7 fonksiyon; dict döndürür, session'ı kendisi açıp kapatır.
 4. `app/data/seed.py` — USD, EUR, TRY, GBP, JPY + birkaç günlük örnek kur geçmişi.
 5. `tests/test_data.py` — SQLite in-memory ile CRUD ve kısıt testleri.
 6. Rapor: ER/entity açıklaması, ORM init + sorgu kod parçası.
+
+### Data katmanı — yayın (Render) için zorunlu kurallar
+Uygulama Render'da gunicorn ile, birden fazla thread'de ve uyuyup uyanan bir ortamda çalışacak. Bu kurallara uyulmazsa lokalde çalışıp yayında bozulur.
+
+1. **Bağlantı adresi koda yazılmaz.** Engine her zaman `Config.DATABASE_URL`'den oluşturulur (`from app.config import Config`). Render'ın verdiği `postgres://` adresi `config.py` içinde otomatik düzeltiliyor.
+2. **Engine ayarı:** `create_engine(Config.DATABASE_URL, pool_pre_ping=True, pool_size=5, max_overflow=5)`. `pool_pre_ping` uyku sonrası kopan bağlantıları yeniler. SQLite URL'sinde pool parametreleri verilmez.
+3. **Session:** Global/paylaşılan session yok. Her repository fonksiyonu kendi session'ını açar ve kapatır (`with SessionLocal() as session:` + `session.commit()`; hata olursa rollback).
+4. **`init_db()` idempotent olmalı:** `Base.metadata.create_all(engine)` + tablo boşsa örnek veri (seed). Uygulama her başladığında `create_app()` bunu otomatik çağırıyor; ikinci çalıştırmada veri **tekrar eklenmemeli**.
+5. **Modeller ve kısıtlar:**
+   - `Currency.code`: `String(3)`, unique, not null · `name`: `String(64)`, not null
+   - `ExchangeRate.rate`: `Numeric(18, 6)`, not null · `timestamp`: `DateTime(timezone=True)`, not null, varsayılan UTC şimdi
+   - `CheckConstraint("rate > 0")`, `CheckConstraint("base_currency_id <> target_currency_id")`
+   - Index: `(base_currency_id, target_currency_id, timestamp)` — geçmiş ve son kur sorguları için
+6. **Zaman hep UTC.** Dönerken ISO 8601 + `Z` (`2026-12-03T13:00:00Z`). SQLite tz bilgisini kaybeder; tz'siz gelen değeri UTC kabul et.
+7. **Sadece standart SQL tipleri** (JSONB, ARRAY vb. yok): testler SQLite in-memory ile, yayın PostgreSQL ile çalışacak.
+8. **N+1 sorgu yok:** `get_latest_rates` tek sorguda (her hedef için max timestamp alt sorgusu) yapılmalı.
+9. **Testler:** `tests/test_data.py` — SQLite in-memory ile CRUD, kısıt ihlali (negatif kur, aynı base/target, tekrar eden kod) ve `init_db()`'nin iki kez çalıştırılınca veri çoğaltmadığı.
 
 ## 2. API — Eren Karakaş
 1. `app/api/routes.py` (`api_bp`):

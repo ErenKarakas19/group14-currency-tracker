@@ -1,0 +1,35 @@
+# Render Blueprint — Flask web servisi + PostgreSQL + Key Value (Redis), hepsi ücretsiz plan.
+# Render Dashboard > New > Blueprint > bu repoyu seç.
+services:
+  - type: web
+    name: group14-currency-tracker
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    # Tek worker: Redis dinleyicisi ve arka plan kur thread'i tek process'te çalışsın.
+    # gthread: SSE (/api/stream) bağlantıları her biri bir thread tutar.
+    startCommand: gunicorn -w 1 -k gthread --threads 16 --timeout 120 -b 0.0.0.0:$PORT run:app
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: group14-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: group14-redis
+          property: connectionString
+
+  - type: keyvalue
+    name: group14-redis
+    plan: free
+    region: frankfurt
+    ipAllowList: []  # sadece Render iç ağı
+
+databases:
+  - name: group14-postgres
+    plan: free
+    region: frankfurt
