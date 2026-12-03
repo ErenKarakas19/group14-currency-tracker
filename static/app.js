@@ -1,6 +1,22 @@
 // Group 14 UI: REST (fetch) + canlı güncelleme (SSE / EventSource)
+// Not: Sunucudan/kullanıcıdan gelen hiçbir metin innerHTML ile basılmaz;
+// tüm içerik DOM düğümleri + textContent ile oluşturulur (XSS koruması).
 const $ = (id) => document.getElementById(id);
 const state = { base: "USD", rates: {}, selected: null, chart: null };
+
+// ---------- DOM yardımcısı ----------
+function el(tag, { cls, text, attrs } = {}, children = []) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  if (attrs) Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+  children.forEach((c) => node.append(c));
+  return node;
+}
+
+function messageRow(text, cls = "muted") {
+  return el("tr", {}, [el("td", { cls, text, attrs: { colspan: "4" } })]);
+}
 
 // ---------- REST yardımcıları ----------
 async function api(path, options = {}) {
@@ -19,49 +35,71 @@ const fmtTime = (ts) => new Date(ts).toLocaleString("tr-TR");
 // ---------- Para birimleri ----------
 async function loadCurrencies() {
   const list = await api("/api/currencies");
-  $("base-select").innerHTML = list
-    .map((c) => `<option value="${c.code}" ${c.code === state.base ? "selected" : ""}>${c.code} · ${c.name}</option>`)
-    .join("");
+  const select = $("base-select");
+  select.replaceChildren(...list.map((c) => {
+    const opt = el("option", { text: `${c.code} · ${c.name}` });
+    opt.value = c.code;
+    opt.selected = c.code === state.base;
+    return opt;
+  }));
 }
 
 // ---------- Güncel kurlar tablosu ----------
 async function loadRates() {
   try {
-    const data = await api(`/api/rates?base=${state.base}`);
+    const data = await api(`/api/rates?base=${encodeURIComponent(state.base)}`);
     state.rates = {};
     data.rates.forEach((r) => (state.rates[r.target] = { ...r, change: null }));
     renderRates();
     const first = data.rates[0];
     if (first && (!state.selected || state.selected.base !== state.base)) selectPair(first.base, first.target);
   } catch (e) {
-    $("rates-body").innerHTML = `<tr><td colspan="4" class="msg err">${e.message}</td></tr>`;
+    $("rates-body").replaceChildren(messageRow(e.message, "msg err"));
   }
+}
+
+function fillRow(tr, r) {
+  let change = "—", cls = "num";
+  if (r.change !== null) {
+    cls += r.change >= 0 ? " up" : " down";
+    change = `${r.change >= 0 ? "▲" : "▼"} ${Math.abs(r.change).toFixed(3)}%`;
+  }
+  tr.replaceChildren(
+    el("td", {}, [el("strong", { text: `${r.base}/${r.target}` })]),
+    el("td", { cls: "num", text: fmtRate(r.rate) }),
+    el("td", { cls, text: change }),
+    el("td", { cls: "muted", text: fmtTime(r.timestamp) }),
+  );
 }
 
 function renderRates() {
   const rows = Object.values(state.rates).sort((a, b) => a.target.localeCompare(b.target));
   if (!rows.length) {
-    $("rates-body").innerHTML = `<tr><td colspan="4" class="muted">No rates for ${state.base} yet.</td></tr>`;
+    $("rates-body").replaceChildren(messageRow(`No rates for ${state.base} yet.`));
     return;
   }
-  $("rates-body").innerHTML = rows.map((r) => {
-    const sel = state.selected && state.selected.target === r.target ? "selected" : "";
-    let change = "—", cls = "";
-    if (r.change !== null) {
-      cls = r.change >= 0 ? "up" : "down";
-      change = `${r.change >= 0 ? "▲" : "▼"} ${Math.abs(r.change).toFixed(3)}%`;
-    }
-    return `<tr data-target="${r.target}" class="${sel}">
-      <td><strong>${r.base}/${r.target}</strong></td>
-      <td class="num">${fmtRate(r.rate)}</td>
-      <td class="num ${cls}">${change}</td>
-      <td class="muted">${fmtTime(r.timestamp)}</td></tr>`;
-  }).join("");
+  $("rates-body").replaceChildren(...rows.map((r) => {
+    const tr = el("tr");
+    tr.dataset.target = r.target;
+    if (state.selected && state.selected.target === r.target) tr.classList.add("selected");
+    fillRow(tr, r);
+    return tr;
+  }));
+}
+
+function findRow(target) {
+  return [...$("rates-body").querySelectorAll("tr")].find((tr) => tr.dataset.target === target);
+}
+
+function flash(tr) {
+  tr.classList.remove("flash");
+  void tr.offsetWidth;            // animasyonu yeniden başlatmak için reflow
+  tr.classList.add("flash");
 }
 
 $("rates-body").addEventListener("click", (e) => {
-  const row = e.target.closest("tr[data-target]");
-  if (row) selectPair(state.base, row.dataset.target);
+  const row = e.target.closest("tr");
+  if (row && row.dataset.target) selectPair(state.base, row.dataset.target);
 });
 
 $("base-select").addEventListener("change", (e) => {
@@ -74,7 +112,8 @@ $("base-select").addEventListener("change", (e) => {
 function selectPair(base, target) {
   state.selected = { base, target };
   $("history-title").textContent = `${base}/${target}`;
-  renderRates();
+  $("rates-body").querySelectorAll("tr").forEach((tr) =>
+    tr.classList.toggle("selected", tr.dataset.target === target));
   loadHistory();
 }
 
@@ -88,17 +127,21 @@ async function loadHistory() {
     qs = `?from=${encodeURIComponent(from)}`;
   }
   try {
-    const data = await api(`/api/rates/${base}/${target}/history${qs}`);
+    const data = await api(`/api/rates/${encodeURIComponent(base)}/${encodeURIComponent(target)}/history${qs}`);
     drawChart(data.history);
   } catch (e) {
-    drawChart([]);
-    $("history-empty").textContent = e.message;
+    drawChart([], e.message);
   }
 }
 
-function drawChart(points) {
+function drawChart(points, emptyText = "No history for this pair yet.") {
+  $("history-empty").textContent = emptyText;
   $("history-empty").classList.toggle("hidden", points.length > 0);
-  $("history-empty").textContent = "No history for this pair yet.";
+  if (typeof Chart === "undefined") {          // CDN yüklenemediyse sayfa yine çalışsın
+    $("history-empty").textContent = "Chart library could not be loaded.";
+    $("history-empty").classList.remove("hidden");
+    return;
+  }
   const labels = points.map((p) => fmtTime(p.timestamp));
   const values = points.map((p) => p.rate);
   if (!state.chart) {
@@ -140,10 +183,8 @@ $("rate-form").addEventListener("submit", async (e) => {
 // ---------- Canlı güncellemeler (Redis Pub/Sub → SSE) ----------
 function logEvent(text) {
   const log = $("event-log");
-  if (log.firstElementChild && log.firstElementChild.classList.contains("muted")) log.innerHTML = "";
-  const li = document.createElement("li");
-  li.textContent = `${new Date().toLocaleTimeString("tr-TR")}  ${text}`;
-  log.prepend(li);
+  if (log.firstElementChild && log.firstElementChild.classList.contains("muted")) log.replaceChildren();
+  log.prepend(el("li", { text: `${new Date().toLocaleTimeString("tr-TR")}  ${text}` }));
   while (log.children.length > 50) log.lastChild.remove();
 }
 
@@ -152,28 +193,38 @@ function setLive(on, text) {
   $("live-text").textContent = text;
 }
 
+function applyLiveRate(r) {
+  const prev = state.rates[r.target];
+  const change = prev ? ((r.rate - prev.rate) / prev.rate) * 100 : null;
+  state.rates[r.target] = { ...r, change };
+
+  // Satırı yerinde güncelle: tabloyu baştan çizmek diğer satırların
+  // flash animasyonunu yarıda keserdi.
+  let row = findRow(r.target);
+  if (row) fillRow(row, state.rates[r.target]);
+  else { renderRates(); row = findRow(r.target); }
+  if (row) flash(row);
+
+  if (state.selected && state.selected.base === r.base && state.selected.target === r.target && state.chart) {
+    state.chart.data.labels.push(fmtTime(r.timestamp));
+    state.chart.data.datasets[0].data.push(r.rate);
+    state.chart.update();
+    $("history-empty").classList.add("hidden");
+  }
+}
+
 function connectStream() {
   const es = new EventSource("/api/stream");
   es.addEventListener("ready", () => setLive(true, "Live"));
   es.addEventListener("rate", (e) => {
     const r = JSON.parse(e.data);
     logEvent(`rates.updated  ${r.base}/${r.target} = ${fmtRate(r.rate)}`);
-    if (r.base !== state.base) return;
-    const prev = state.rates[r.target];
-    const change = prev ? ((r.rate - prev.rate) / prev.rate) * 100 : null;
-    state.rates[r.target] = { ...r, change };
-    renderRates();
-    const row = document.querySelector(`tr[data-target="${r.target}"]`);
-    if (row) { row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 50); }
-    if (state.selected && state.selected.base === r.base && state.selected.target === r.target && state.chart) {
-      state.chart.data.labels.push(fmtTime(r.timestamp));
-      state.chart.data.datasets[0].data.push(r.rate);
-      state.chart.update();
-      $("history-empty").classList.add("hidden");
-    }
+    if (r.base === state.base) applyLiveRate(r);
   });
   es.addEventListener("error", (e) => {
-    if (e.data) logEvent(`stream error: ${JSON.parse(e.data).message}`);
+    if (e.data) {
+      try { logEvent(`stream error: ${JSON.parse(e.data).message}`); } catch { /* yoksay */ }
+    }
     setLive(false, "Reconnecting…");   // EventSource otomatik yeniden bağlanır
   });
 }
