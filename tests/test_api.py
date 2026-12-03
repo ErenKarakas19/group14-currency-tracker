@@ -1,6 +1,6 @@
-"""API katmanı testleri — Data/Messaging katmanlarından bağımsız (mock ile) çalışır.
+"""API layer tests. They run independently of the Data/Messaging layers (using mocks).
 
-Çalıştırma:  pytest -v tests/test_api.py
+Run:  pytest -v tests/test_api.py
 """
 from datetime import datetime, timedelta, timezone
 
@@ -13,7 +13,7 @@ from app.api.mocks import MockRepository
 
 @pytest.fixture
 def published():
-    """Yayınlanan mesajları yakalayan liste."""
+    """List that captures published messages."""
     return []
 
 
@@ -40,15 +40,15 @@ def test_list_currencies(client):
     resp = client.get("/api/currencies")
     assert resp.status_code == 200
     codes = [c["code"] for c in resp.get_json()]
-    assert codes == ["EUR", "TRY", "USD"]
+    assert codes == ["EUR", "GBP", "JPY", "TRY", "USD"]
 
 
 def test_create_currency(client):
-    resp = client.post("/api/currencies", json={"code": "gbp", "name": " British Pound "})
+    resp = client.post("/api/currencies", json={"code": "chf", "name": " Swiss Franc "})
     assert resp.status_code == 201
-    assert resp.get_json() == {"code": "GBP", "name": "British Pound"}
-    assert resp.headers["Location"].endswith("/api/currencies/GBP")
-    assert client.get("/api/currencies/GBP").status_code == 200
+    assert resp.get_json() == {"code": "CHF", "name": "Swiss Franc"}
+    assert resp.headers["Location"].endswith("/api/currencies/CHF")
+    assert client.get("/api/currencies/CHF").status_code == 200
 
 
 def test_create_currency_duplicate_returns_409(client):
@@ -132,9 +132,9 @@ def test_create_rate_saves_and_publishes(client, published):
     assert rate["timestamp"].endswith("Z")
     assert resp.headers["Location"].endswith("/api/rates/USD/TRY")
 
-    # Messaging katmanına tam olarak bir kez yayınlandı
+    # Published to the Messaging layer exactly once
     assert published == [rate]
-    # Data katmanına kaydedildi: güncel kur değişti
+    # Saved via the Data layer: the latest rate changed
     assert client.get("/api/rates/USD/TRY").get_json()["rate"] == 35.01
 
 
@@ -149,7 +149,7 @@ def test_create_rate_saves_and_publishes(client, published):
 ])
 def test_create_rate_invalid_input(client, published, payload):
     assert_error(client.post("/api/rates", json=payload), 400, "VALIDATION_ERROR")
-    assert published == []  # hatalı istek hiçbir şey yayınlamamalı
+    assert published == []  # an invalid request must not publish anything
 
 
 def test_create_rate_unknown_currency(client, published):
@@ -167,7 +167,7 @@ def test_create_rate_publish_failure_still_succeeds(client):
     assert client.get("/api/rates/USD/EUR").get_json()["rate"] == 0.96
 
 
-# ---------- Genel hata yönetimi ----------
+# ---------- General error handling ----------
 
 def test_unknown_route_returns_json_404(client):
     assert_error(client.get("/api/does-not-exist"), 404, "NOT_FOUND")
@@ -184,3 +184,14 @@ def test_unexpected_error_returns_json_500(client):
 
     dependencies.set_repository(BrokenRepo())
     assert_error(client.get("/api/currencies"), 500, "INTERNAL_ERROR")
+
+
+def test_history_limit_returns_latest_points(client):
+    body = client.get("/api/rates/USD/TRY/history?limit=2").get_json()
+    assert body["count"] == 2 and body["truncated"] is True
+    assert [r["rate"] for r in body["history"]] == [34.25, 34.52]  # latest 2 points, oldest first
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "abc", "5001"])
+def test_history_invalid_limit(client, limit):
+    assert_error(client.get(f"/api/rates/USD/TRY/history?limit={limit}"), 400, "VALIDATION_ERROR")
