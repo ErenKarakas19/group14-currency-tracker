@@ -5,10 +5,10 @@ SENG 315 Homework II — REST (Flask) · Redis Pub/Sub · SQLAlchemy
 ## Katmanlar
 | Klasör | Katman | Sorumlu |
 |---|---|---|
-| `app/data/` | Data (SQLAlchemy + PostgreSQL) | TBD |
-| `app/api/` | API (REST, Flask) | TBD |
-| `app/messaging/` | Messaging (Redis Pub/Sub + SSE) | TBD |
-| `static/` | UI | Ortak |
+| `app/data/` | Data (SQLAlchemy + PostgreSQL) | Nedim Ulaç Soyyiğit |
+| `app/api/` | API (REST, Flask) | Eren Karakaş |
+| `app/messaging/` | Messaging (Redis Pub/Sub + SSE) + UI | Yağız Mahir Yiğit |
+| `static/` | UI | Yağız Mahir Yiğit |
 
 ## Lokal kurulum
 ```bash

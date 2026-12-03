@@ -4,9 +4,9 @@ Teslim: **8 Aralık 23:59** · Sunum: 9–10 Aralık (sıra rastgele, iki gün d
 
 | Katman | Sorumlu | Klasör |
 |---|---|---|
-| API (REST, Flask) | Eren | `app/api/` |
-| Data (SQLAlchemy + PostgreSQL) | Kişi 2 | `app/data/` |
-| Messaging (Redis Pub/Sub + SSE) + UI | Kişi 3 | `app/messaging/`, `static/` |
+| API (REST, Flask) | Eren Karakaş | `app/api/` |
+| Data (SQLAlchemy + PostgreSQL) | Nedim Ulaç Soyyiğit | `app/data/` |
+| Messaging (Redis Pub/Sub + SSE) + UI | Yağız Mahir Yiğit | `app/messaging/`, `static/` |
 
 > Not: Her katmanın commit'leri **o katmanın sahibinden** gelmeli (bireysel not repo aktivitesine göre). Rapor metnini herkes kendisi yazar (AI ile yazılmaz).
 
@@ -37,7 +37,7 @@ api_bp      # Blueprint → /api/...
 ```
 Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026-12-03T13:00:00Z"}`
 
-## 1. Data — Kişi 2 (öncelikli, hedef: 4 Aralık akşamı)
+## 1. Data — Nedim Ulaç Soyyiğit (öncelikli, hedef: 4 Aralık akşamı)
 1. `app/data/db.py` — `engine`, `SessionLocal`, `Base` (DeclarativeBase), `init_db()` (tabloları oluşturur).
 2. `app/data/models.py`
    - `Currency`: id, code (3 harf, unique), name, created_at
@@ -48,7 +48,7 @@ Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026
 5. `tests/test_data.py` — SQLite in-memory ile CRUD ve kısıt testleri.
 6. Rapor: ER/entity açıklaması, ORM init + sorgu kod parçası.
 
-## 2. API — Eren
+## 2. API — Eren Karakaş
 1. `app/api/routes.py` (`api_bp`):
    - `GET /api/currencies` · `POST /api/currencies`
    - `GET /api/rates?base=USD` (güncel kurlar)
@@ -62,7 +62,7 @@ Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026
 6. Deploy (Flask + Postgres + Redis destekleyen bir platform) ve 1 dk Postman videosu.
 7. Rapor: endpoint tablosu, örnek request/response, Sample Workflow, Deployment.
 
-## 3. Messaging + UI — Kişi 3
+## 3. Messaging + UI — Yağız Mahir Yiğit
 1. `app/messaging/redis_client.py` — `get_redis()` (REDIS_URL'den).
 2. `app/messaging/publisher.py` — `publish_rate_update()`; Redis kapalıysa logla, API'yi çökertme.
 3. `app/messaging/stream.py` — `stream_bp`, `GET /api/stream`: Redis'e subscribe olur, mesajları `text/event-stream` olarak tarayıcıya iletir (+ heartbeat).
