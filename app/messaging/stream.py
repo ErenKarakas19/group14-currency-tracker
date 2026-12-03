@@ -1,7 +1,7 @@
-"""SSE endpoint'i: Redis kanalını dinler ve mesajları tarayıcıya akıtır.
+"""SSE endpoint: listens to the Redis channel and streams messages to the browser.
 
-GET /api/stream                  -> tüm kur güncellemeleri
-GET /api/stream?pairs=USD_TRY,EUR_TRY -> sadece seçilen pariteler
+GET /api/stream                       -> all rate updates
+GET /api/stream?pairs=USD_TRY,EUR_TRY -> only the selected pairs
 """
 import json
 import time
@@ -47,17 +47,17 @@ def stream():
                     try:
                         rate = json.loads(msg["data"])
                     except ValueError:
-                        continue  # bozuk mesajı atla
+                        continue  # skip malformed messages
                     if pairs and f'{rate.get("base")}_{rate.get("target")}' not in pairs:
                         continue
                     yield _sse("rate", json.dumps(rate))
                 if time.monotonic() - last_beat >= HEARTBEAT_SECONDS:
-                    yield ": heartbeat\n\n"   # bağlantıyı açık tutar
+                    yield ": heartbeat\n\n"   # keeps the connection alive
                     last_beat = time.monotonic()
         except redis.RedisError:
             yield _sse("error", json.dumps({"message": "Lost connection to Redis"}))
         finally:
-            pubsub.close()   # tarayıcı kapanınca aboneliği bırak
+            pubsub.close()   # unsubscribe when the browser disconnects
 
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
     return Response(stream_with_context(events()),
