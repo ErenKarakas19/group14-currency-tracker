@@ -20,6 +20,7 @@ Teslim: **8 Aralık 23:59** · Sunum: 9–10 Aralık (sıra rastgele, iki gün d
 ```python
 # app/data/repository.py  (Data)
 list_currencies() -> list[dict]
+get_currency(code: str) -> dict | None
 create_currency(code: str, name: str) -> dict
 get_latest_rates(base: str) -> list[dict]
 get_rate(base: str, target: str) -> dict | None
@@ -35,7 +36,15 @@ stream_bp   # Blueprint → GET /api/stream (SSE)
 # app/api/routes.py  (API)
 api_bp      # Blueprint → /api/...
 ```
+Para birimi nesnesi: `{"code": "USD", "name": "US Dollar"}`
 Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026-12-03T13:00:00Z"}`
+
+Notlar (Data):
+- Kodlar API'ye her zaman BÜYÜK harf ve doğrulanmış gelir; validation API'de yapılıyor.
+- `get_history` içindeki `start`/`end` değerleri UTC `datetime` nesnesidir (veya None); sonuç eskiden yeniye sıralı olmalı.
+- `get_latest_rates(base)`: o baz için her hedef para biriminin en son kuru, hedef koduna göre sıralı.
+- `rate` float olarak dönmeli (Numeric -> float), `timestamp` ISO 8601 + "Z".
+- Referans davranış için `app/api/mocks.py` (MockRepository) aynı sözleşmeyi uygular.
 
 ## 1. Data — Nedim Ulaç Soyyiğit (öncelikli, hedef: 4 Aralık akşamı)
 1. `app/data/db.py` — `engine`, `SessionLocal`, `Base` (DeclarativeBase), `init_db()` (tabloları oluşturur).
@@ -43,7 +52,7 @@ Kur nesnesi: `{"base": "USD", "target": "TRY", "rate": 34.52, "timestamp": "2026
    - `Currency`: id, code (3 harf, unique), name, created_at
    - `ExchangeRate`: id, base_currency_id (FK), target_currency_id (FK), rate (Numeric), timestamp (index)
    - İlişki: Currency 1–N ExchangeRate; kısıtlar: rate > 0, base ≠ target
-3. `app/data/repository.py` — sözleşmedeki 6 fonksiyon; dict döndürür, session'ı kendisi açıp kapatır.
+3. `app/data/repository.py` — sözleşmedeki 7 fonksiyon; dict döndürür, session'ı kendisi açıp kapatır.
 4. `app/data/seed.py` — USD, EUR, TRY, GBP, JPY + birkaç günlük örnek kur geçmişi.
 5. `tests/test_data.py` — SQLite in-memory ile CRUD ve kısıt testleri.
 6. Rapor: ER/entity açıklaması, ORM init + sorgu kod parçası.

@@ -3,10 +3,16 @@ from sqlalchemy import create_engine, text
 import redis
 
 from .config import Config
+from .api import api_bp, register_error_handlers
 
 
 def create_app():
     app = Flask(__name__, static_folder="../static", static_url_path="")
+    app.json.sort_keys = False  # JSON alanları yazdığımız sırada dönsün
+
+    # API katmanı
+    app.register_blueprint(api_bp)
+    register_error_handlers(app)
 
     @app.get("/health")
     def health():
