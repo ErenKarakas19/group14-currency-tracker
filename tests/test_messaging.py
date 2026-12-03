@@ -87,3 +87,42 @@ def test_stream_filters_by_pair(app, fake):
     eur = {**RATE, "target": "EUR", "rate": 0.95}
     events = _read_events(app, "/api/stream?pairs=EUR_TRY,USD_EUR", 2, rates=[RATE, eur])
     assert events[1] == ("rate", eur)   # USD/TRY filtrelendi
+
+
+# ---------- worker ----------
+from app.messaging import worker
+
+
+def test_simulate_stays_within_bounds_of_real_rate():
+    for _ in range(1000):
+        v = worker.simulate(100.0)
+        assert 100.0 * (1 - worker.JITTER) <= v <= 100.0 * (1 + worker.JITTER)
+
+
+def test_start_background_worker_starts_only_one_thread(monkeypatch):
+    calls = []
+    monkeypatch.setattr(worker, "_thread", None)
+    monkeypatch.setattr(worker, "run", lambda *a: (calls.append(a), time.sleep(1)))
+    monkeypatch.setenv("API_URL", "http://example.test/")
+    monkeypatch.setenv("WORKER_INTERVAL", "30")
+    t1 = worker.start_background_worker(startup_delay=0)
+    t2 = worker.start_background_worker(startup_delay=0)
+    assert t1 is t2 and t1.daemon
+    time.sleep(0.2)
+    assert calls == [("http://example.test", 30.0, True)]
+
+
+def test_run_survives_errors_and_stops(monkeypatch):
+    posted, failed = [], []
+    monkeypatch.setattr(worker, "fetch_real_rates", lambda: {"TRY": 34.5})
+    def fake_post(url, t, r):
+        if not failed:              # ilk tur hata fırlatsın
+            failed.append(1)
+            raise RuntimeError("boom")
+        posted.append((t, r))
+    monkeypatch.setattr(worker, "post_rate", fake_post)
+    stop = threading.Event()
+    th = threading.Thread(target=worker.run, args=("http://x", 0.05, False, stop))
+    th.start(); time.sleep(0.2); stop.set(); th.join(1)
+    assert not th.is_alive()
+    assert failed and posted and all(p == ("TRY", 34.5) for p in posted)
