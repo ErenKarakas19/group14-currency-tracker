@@ -1,12 +1,12 @@
-"""REST endpoint'leri.
+"""REST endpoints.
 
-GET    /api/currencies                          Tüm para birimleri
-POST   /api/currencies                          Yeni para birimi        -> 201 / 400 / 409
-GET    /api/currencies/<code>                   Tek para birimi         -> 200 / 404
-GET    /api/rates?base=USD                      Bir baz için güncel kurlar
-GET    /api/rates/<base>/<target>               Tek paritenin güncel kuru
-GET    /api/rates/<base>/<target>/history       Kur geçmişi (?from=&to=)
-POST   /api/rates                               Kur güncelle: DB'ye yaz + Redis'e yayınla -> 201
+GET    /api/currencies                          List all currencies
+POST   /api/currencies                          Create a currency       -> 201 / 400 / 409
+GET    /api/currencies/<code>                   Get a single currency   -> 200 / 404
+GET    /api/rates?base=USD                      Latest rates for a base currency
+GET    /api/rates/<base>/<target>               Latest rate for a currency pair
+GET    /api/rates/<base>/<target>/history       Rate history (?from=&to=&limit=)
+POST   /api/rates                               Add a rate: save to DB + publish to Redis -> 201
 """
 import logging
 
@@ -19,6 +19,7 @@ from .validation import (
     validate_currency_code,
     validate_currency_payload,
     validate_history_params,
+    validate_limit,
     validate_pair,
     validate_rate_payload,
 )
@@ -88,16 +89,22 @@ def get_rate(base, target):
 def rate_history(base, target):
     base, target = validate_pair(base, target)
     start, end = validate_history_params(request.args)
+    limit = validate_limit(request.args.get("limit"))
     repo = get_repository()
     _require_currency(repo, base)
     _require_currency(repo, target)
 
     history = repo.get_history(base, target, start, end)
+    # The worker keeps adding rates, so history grows: return the latest `limit` points (oldest first)
+    truncated = len(history) > limit
+    history = history[-limit:]
     return jsonify({
         "base": base,
         "target": target,
         "from": request.args.get("from"),
         "to": request.args.get("to"),
+        "limit": limit,
+        "truncated": truncated,
         "count": len(history),
         "history": history,
     })
@@ -105,7 +112,7 @@ def rate_history(base, target):
 
 @api_bp.post("/rates")
 def create_rate():
-    """Akış: validate -> Data katmanına kaydet -> Messaging katmanına yayınla -> 201."""
+    """Flow: validate -> save via the Data layer -> publish via the Messaging layer -> 201."""
     data = validate_rate_payload(get_json_body())
     repo = get_repository()
     _require_currency(repo, data["base"])
@@ -113,8 +120,8 @@ def create_rate():
 
     rate = repo.add_rate(data["base"], data["target"], data["rate"])
 
-    # Kur DB'ye yazıldı. Yayın başarısız olsa bile istek başarılı sayılır;
-    # hata loglanır ve istemciler bir sonraki sorguda güncel kuru görür.
+    # The rate is already saved. If publishing fails the request still succeeds;
+    # the error is logged and clients will see the new rate on their next query.
     try:
         get_publisher()(rate)
     except Exception:

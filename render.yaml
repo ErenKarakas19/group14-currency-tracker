@@ -1,5 +1,5 @@
-# Render Blueprint — Flask web servisi + PostgreSQL + Key Value (Redis), hepsi ücretsiz plan.
-# Render Dashboard > New > Blueprint > bu repoyu seç.
+# Render Blueprint: Flask web service + PostgreSQL + Key Value (Redis), all on the free plan.
+# Render Dashboard > New > Blueprint > select this repository.
 services:
   - type: web
     name: group14-currency-tracker
@@ -8,8 +8,8 @@ services:
     region: frankfurt
     branch: main
     buildCommand: pip install -r requirements.txt
-    # Tek worker: Redis dinleyicisi ve arka plan kur thread'i tek process'te çalışsın.
-    # gthread: SSE (/api/stream) bağlantıları her biri bir thread tutar.
+    # Single worker process: the background rate thread must run exactly once.
+    # gthread: each SSE (/api/stream) connection holds one thread.
     startCommand: gunicorn -w 1 -k gthread --threads 16 --timeout 120 -b 0.0.0.0:$PORT run:app
     healthCheckPath: /health
     envVars:
@@ -22,12 +22,17 @@ services:
           type: keyvalue
           name: group14-redis
           property: connectionString
+      # The rate worker runs as a thread inside the app (single process: -w 1)
+      - key: WORKER_ENABLED
+        value: "1"
+      - key: WORKER_INTERVAL
+        value: "45"
 
   - type: keyvalue
     name: group14-redis
     plan: free
     region: frankfurt
-    ipAllowList: []  # sadece Render iç ağı
+    ipAllowList: []  # Render private network only
 
 databases:
   - name: group14-postgres

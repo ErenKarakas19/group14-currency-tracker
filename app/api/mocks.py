@@ -1,7 +1,7 @@
-"""Geçici, bellek içi repository — app/data/repository.py ile AYNI sözleşme.
+"""Temporary in-memory repository with the SAME contract as app/data/repository.py.
 
-Data katmanı hazır olana kadar API'nin geliştirilmesi ve test edilmesi için kullanılır.
-Gerçek veri kalıcı değildir (uygulama yeniden başlayınca sıfırlanır).
+Used to develop and test the API layer independently of the Data layer.
+Data is not persistent (it is reset when the application restarts).
 """
 import threading
 from datetime import datetime, timedelta, timezone
@@ -20,7 +20,8 @@ class MockRepository:
             self._seed()
 
     def _seed(self):
-        for code, name in [("USD", "US Dollar"), ("EUR", "Euro"), ("TRY", "Turkish Lira")]:
+        for code, name in [("USD", "US Dollar"), ("EUR", "Euro"), ("TRY", "Turkish Lira"),
+                           ("GBP", "British Pound"), ("JPY", "Japanese Yen")]:
             self.create_currency(code, name)
         now = datetime.now(timezone.utc).replace(microsecond=0)
         samples = {("USD", "TRY"): [34.10, 34.25, 34.52], ("USD", "EUR"): [0.94, 0.95, 0.95],
@@ -34,7 +35,7 @@ class MockRepository:
         self._rates.append((ts, item))
         return item
 
-    # --- Sözleşme fonksiyonları ---
+    # --- Contract functions ---
     def list_currencies(self):
         return sorted(self._currencies.values(), key=lambda c: c["code"])
 

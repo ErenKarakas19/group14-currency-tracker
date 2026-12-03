@@ -1,6 +1,6 @@
-"""İstek doğrulama (input validation) fonksiyonları.
+"""Request (input) validation functions.
 
-Her fonksiyon ya temizlenmiş değeri döndürür ya da ValidationError (400) fırlatır.
+Each function either returns the cleaned value or raises ValidationError (400).
 """
 import math
 import re
@@ -16,7 +16,7 @@ MAX_RATE = 1_000_000_000
 
 
 def get_json_body():
-    """İstek gövdesi geçerli bir JSON nesnesi olmalı."""
+    """The request body must be a valid JSON object."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         raise ValidationError("Request body must be a JSON object.")
@@ -32,7 +32,7 @@ def require_fields(data, fields):
 
 
 def validate_currency_code(value, field="code"):
-    """3 harfli ISO 4217 kodu (USD, EUR, TRY). Küçük harf kabul edilir, büyütülür."""
+    """3-letter ISO 4217 code (USD, EUR, TRY). Lowercase is accepted and uppercased."""
     if not isinstance(value, str):
         raise ValidationError(f"'{field}' must be a string.", {"field": field})
     code = value.strip().upper()
@@ -56,7 +56,7 @@ def validate_pair(base, target):
 
 
 def validate_rate(value, field="rate"):
-    """Pozitif, sonlu bir sayı olmalı. bool ve string kabul edilmez."""
+    """Must be a positive, finite number. Booleans and strings are rejected."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValidationError(f"'{field}' must be a number.", {"field": field})
     if not math.isfinite(value) or value <= 0:
@@ -88,10 +88,10 @@ def validate_rate_payload(data):
 
 
 def parse_datetime(value, field, end_of_day=False):
-    """ISO 8601 tarih/zaman ('2026-12-01' veya '2026-12-01T10:00:00Z') -> UTC datetime.
+    """ISO 8601 date/datetime ('2026-12-01' or '2026-12-01T10:00:00Z') -> UTC datetime.
 
-    end_of_day=True ise sadece tarih verildiğinde günün sonu alınır
-    (?to=2026-12-01 o günün kayıtlarını da kapsasın diye).
+    With end_of_day=True, a date-only value means the end of that day
+    (so that ?to=2026-12-01 includes the records of that day).
     """
     try:
         text = value.strip()
@@ -103,13 +103,32 @@ def parse_datetime(value, field, end_of_day=False):
         )
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    if end_of_day and len(text) == 10:  # sadece YYYY-MM-DD
+    if end_of_day and len(text) == 10:  # date only: YYYY-MM-DD
         dt = dt + timedelta(days=1) - timedelta(microseconds=1)
     return dt.astimezone(timezone.utc)
 
 
+DEFAULT_HISTORY_LIMIT = 500
+MAX_HISTORY_LIMIT = 5000
+
+
+def validate_limit(raw):
+    """?limit=N (1..MAX_HISTORY_LIMIT). Defaults to DEFAULT_HISTORY_LIMIT."""
+    if raw is None or raw == "":
+        return DEFAULT_HISTORY_LIMIT
+    try:
+        limit = int(raw)
+    except ValueError:
+        raise ValidationError("'limit' must be an integer.", {"field": "limit", "value": raw})
+    if not 1 <= limit <= MAX_HISTORY_LIMIT:
+        raise ValidationError(
+            f"'limit' must be between 1 and {MAX_HISTORY_LIMIT}.", {"field": "limit", "value": raw}
+        )
+    return limit
+
+
 def validate_history_params(args):
-    """?from=...&to=... sorgu parametreleri (ikisi de isteğe bağlı)."""
+    """?from=...&to=... query parameters (both optional)."""
     start = parse_datetime(args["from"], "from") if args.get("from") else None
     end = parse_datetime(args["to"], "to", end_of_day=True) if args.get("to") else None
     if start and end and start > end:
