@@ -1,0 +1,720 @@
+{
+  "info": {
+    "_postman_id": "27ed0027-e5b6-47e9-bacf-e8c1ca2d8ddf",
+    "name": "Group 14 - Real-Time Currency Tracker",
+    "description": "REST API of the Real-Time Currency Tracking Application (SENG 315, Group 14).\n\nSet `baseUrl` to the deployed site (default) or to http://localhost:5001 for local testing.\nRun the whole collection with the Collection Runner: folder 1 shows the happy path, folder 2 shows input validation and error handling.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Happy path",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Checks connectivity to PostgreSQL and Redis. On the free plan the first request after inactivity can take ~50 s."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Database and Redis are ok\", () => {",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.database).to.eql(\"ok\");",
+                  "    pm.expect(b.redis).to.eql(\"ok\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List currencies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/currencies",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "currencies"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Contains USD and TRY\", () => {",
+                  "    const codes = pm.response.json().map(c => c.code);",
+                  "    pm.expect(codes).to.include.members([\"USD\", \"TRY\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get currency (USD)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/currencies/USD",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "currencies",
+                "USD"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Returns USD\", () => pm.expect(pm.response.json().code).to.eql(\"USD\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Latest rates (base USD)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates?base=USD",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates"
+              ],
+              "query": [
+                {
+                  "key": "base",
+                  "value": "USD"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Base is USD and rates is a list\", () => {",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.base).to.eql(\"USD\");",
+                  "    pm.expect(b.rates).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add rate USD/TRY (publishes to Redis)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates"
+              ]
+            },
+            "description": "Full flow: validate -> save via the Data layer -> publish to Redis (rates.updated) -> SSE -> the UI updates live. Keep the web UI open next to Postman to show the live update.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base\": \"USD\",\n  \"target\": \"TRY\",\n  \"rate\": 51.25\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Returns the saved rate\", () => {",
+                  "    pm.expect(r.base).to.eql(\"USD\");",
+                  "    pm.expect(r.target).to.eql(\"TRY\");",
+                  "    pm.expect(r.rate).to.eql(51.25);",
+                  "    pm.expect(r.timestamp).to.match(/Z$/);",
+                  "});",
+                  "pm.test(\"Location header points to the pair\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/rates/USD/TRY\"));",
+                  "pm.collectionVariables.set(\"lastTimestamp\", r.timestamp);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get latest USD/TRY",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates/USD/TRY",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates",
+                "USD",
+                "TRY"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Latest rate is the one we just added\", () => {",
+                  "    pm.expect(pm.response.json().timestamp).to.eql(pm.collectionVariables.get(\"lastTimestamp\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "History USD/TRY (last 10)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates/USD/TRY/history?limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates",
+                "USD",
+                "TRY",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"History is ordered oldest -> newest\", () => {",
+                  "    const h = pm.response.json().history;",
+                  "    pm.expect(h.length).to.be.at.least(1);",
+                  "    for (let i = 1; i < h.length; i++) pm.expect(Date.parse(h[i].timestamp)).to.be.at.least(Date.parse(h[i-1].timestamp));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Error handling",
+      "item": [
+        {
+          "name": "Negative rate -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base\": \"USD\",\n  \"target\": \"TRY\",\n  \"rate\": -5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rate as string -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base\": \"USD\",\n  \"target\": \"TRY\",\n  \"rate\": \"51\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Same base and target -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base\": \"USD\",\n  \"target\": \"USD\",\n  \"rate\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing fields -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"base\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "pm.test(\"Lists the missing fields\", () => pm.expect(pm.response.json().error.details.missing).to.include.members([\"target\", \"rate\"]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid currency code -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates/US1/TRY",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates",
+                "US1",
+                "TRY"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown currency -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates/USD/XYZ",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates",
+                "USD",
+                "XYZ"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"NOT_FOUND\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate currency -> 409",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/currencies",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "currencies"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"USD\",\n  \"name\": \"US Dollar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"CONFLICT\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid date in history -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/rates/USD/TRY/history?from=not-a-date",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "rates",
+                "USD",
+                "TRY",
+                "history"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "not-a-date"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Wrong method -> 405",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/currencies",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "currencies"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 405\", () => pm.response.to.have.status(405));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"METHOD_NOT_ALLOWED\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown endpoint -> 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/does-not-exist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "does-not-exist"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Unified JSON error format\", () => {",
+                  "    const e = pm.response.json().error;",
+                  "    pm.expect(e.code).to.eql(\"NOT_FOUND\");",
+                  "    pm.expect(e.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://group14-currency-tracker.onrender.com"
+    },
+    {
+      "key": "lastTimestamp",
+      "value": ""
+    }
+  ]
+}
