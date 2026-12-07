@@ -27,30 +27,31 @@ import requests
 
 log = logging.getLogger("worker")
 
-FX_URL = "https://api.frankfurter.app/latest"
+FX_URL = "https://api.frankfurter.dev/v1/latest"
 BASE = "USD"
 TARGETS = ["TRY", "EUR", "GBP", "JPY"]
 JITTER = 0.003                     # ±%0.3
 REFRESH_SECONDS = 60 * 60          # refresh real rates once an hour
 
-# Approximate starting values used when the internet/source is unavailable
-FALLBACK = {"TRY": 34.5, "EUR": 0.95, "GBP": 0.79, "JPY": 150.0}
+# Approximate starting values, used only if the very first fetch fails
+# (ECB rates of 2026-12-04, rounded)
+FALLBACK = {"TRY": 50.9, "EUR": 0.92, "GBP": 0.77, "JPY": 161.0}
 
 _thread = None
 _thread_lock = threading.Lock()
 
 
-def fetch_real_rates() -> dict:
-    """Fetches real USD-based rates from Frankfurter; returns FALLBACK on failure."""
+def fetch_real_rates():
+    """Fetches real USD-based rates from Frankfurter; returns None on failure."""
     try:
         r = requests.get(FX_URL, params={"from": BASE, "to": ",".join(TARGETS)}, timeout=5)
         r.raise_for_status()
         rates = r.json()["rates"]
         log.info("Fetched real rates: %s", rates)
-        return {t: float(rates[t]) for t in TARGETS if t in rates} or dict(FALLBACK)
+        return {t: float(rates[t]) for t in TARGETS if t in rates} or None
     except (requests.RequestException, KeyError, ValueError) as e:
-        log.warning("Could not fetch real rates (%s); using fallback values", e)
-        return dict(FALLBACK)
+        log.warning("Could not fetch real rates (%s)", e)
+        return None
 
 
 def simulate(real: float) -> float:
@@ -78,11 +79,16 @@ def run(api_url: str, interval: float, use_jitter: bool, stop: threading.Event =
     """Main loop. Runs until `stop` is set (or forever)."""
     stop = stop or threading.Event()
     real = fetch_real_rates()
+    if real is None:
+        log.warning("Starting with fallback values")
+        real = dict(FALLBACK)
     last_refresh = time.monotonic()
     while not stop.is_set():
         try:
             if time.monotonic() - last_refresh >= REFRESH_SECONDS:
-                real.update(fetch_real_rates())
+                fresh = fetch_real_rates()
+                if fresh:            # on failure keep the last known rates (no jump)
+                    real.update(fresh)
                 last_refresh = time.monotonic()
             for target, value in real.items():
                 post_rate(api_url, target, simulate(value) if use_jitter else value)

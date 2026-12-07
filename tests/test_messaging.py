@@ -126,3 +126,16 @@ def test_run_survives_errors_and_stops(monkeypatch):
     th.start(); time.sleep(0.2); stop.set(); th.join(1)
     assert not th.is_alive()
     assert failed and posted and all(p == ("TRY", 34.5) for p in posted)
+
+
+def test_failed_refresh_keeps_last_known_rates(monkeypatch):
+    """A failed hourly refresh must not replace real rates with fallback values."""
+    results = iter([{"TRY": 51.0}, None])
+    monkeypatch.setattr(worker, "fetch_real_rates", lambda: next(results, None))
+    monkeypatch.setattr(worker, "REFRESH_SECONDS", 0)   # refresh every round
+    posted = []
+    stop = threading.Event()
+    monkeypatch.setattr(worker, "post_rate", lambda url, t, r: posted.append(r))
+    th = threading.Thread(target=worker.run, args=("http://x", 0.05, False, stop))
+    th.start(); time.sleep(0.25); stop.set(); th.join(1)
+    assert posted and all(r == 51.0 for r in posted)
