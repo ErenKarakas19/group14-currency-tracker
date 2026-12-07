@@ -1,4 +1,4 @@
-"""Messaging katmanı testleri (gerçek Redis gerekmez: fakeredis kullanılır)."""
+"""Messaging layer tests (no real Redis needed: uses fakeredis)."""
 import json
 import threading
 import time
@@ -40,12 +40,12 @@ def test_publish_does_not_raise_when_redis_down(monkeypatch, caplog):
         def publish(self, *a, **k):
             raise redis.ConnectionError("down")
     monkeypatch.setattr(publisher, "get_redis", lambda: Broken())
-    publisher.publish_rate_update(RATE)   # exception fırlatmamalı
+    publisher.publish_rate_update(RATE)   # must not raise
     assert "Redis publish failed" in caplog.text
 
 
 def _read_events(app, url, n, publish_after=0.3, rates=()):
-    """SSE endpoint'ini açar, kısa süre sonra kurları yayınlar, n olayı toplar."""
+    """Opens the SSE endpoint, publishes rates shortly after, collects n events."""
     def later():
         time.sleep(publish_after)
         for r in rates:
@@ -86,7 +86,7 @@ def test_stream_forwards_published_rates(app, fake):
 def test_stream_filters_by_pair(app, fake):
     eur = {**RATE, "target": "EUR", "rate": 0.95}
     events = _read_events(app, "/api/stream?pairs=EUR_TRY,USD_EUR", 2, rates=[RATE, eur])
-    assert events[1] == ("rate", eur)   # USD/TRY filtrelendi
+    assert events[1] == ("rate", eur)   # USD/TRY was filtered out
 
 
 # ---------- worker ----------
@@ -116,7 +116,7 @@ def test_run_survives_errors_and_stops(monkeypatch):
     posted, failed = [], []
     monkeypatch.setattr(worker, "fetch_real_rates", lambda: {"TRY": 34.5})
     def fake_post(url, t, r):
-        if not failed:              # ilk tur hata fırlatsın
+        if not failed:              # first round raises an error
             failed.append(1)
             raise RuntimeError("boom")
         posted.append((t, r))

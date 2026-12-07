@@ -1,4 +1,4 @@
-"""Publisher: yeni bir kur kaydedildiğinde onu Redis kanalına yayınlar."""
+"""Publisher: broadcasts a newly saved exchange rate to a Redis channel."""
 import json
 import logging
 
@@ -10,10 +10,10 @@ log = logging.getLogger(__name__)
 
 
 def publish_rate_update(rate: dict) -> None:
-    """Kur nesnesini "rates.updated" kanalına JSON olarak yayınlar.
+    """Publishes the rate object as JSON to the "rates.updated" channel.
 
-    Redis'e ulaşılamazsa hatayı loglar ama exception fırlatmaz:
-    kur veritabanına zaten kaydedilmiştir, API isteği başarısız olmamalı.
+    If Redis is unreachable, the error is logged but no exception is raised:
+    the rate is already saved in the database, so the API request should not fail.
     """
     try:
         receivers = get_redis().publish(RATES_CHANNEL, json.dumps(rate, default=str))

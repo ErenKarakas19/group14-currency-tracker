@@ -1,20 +1,20 @@
-"""Kur üretici (worker): periyodik olarak kur çeker ve POST /api/rates'e gönderir.
+"""Rate producer (worker): periodically fetches rates and sends them to POST /api/rates.
 
-Akış: worker -> POST /api/rates -> DB'ye kayıt -> Redis PUBLISH -> SSE -> UI
+Flow: worker -> POST /api/rates -> saved to DB -> Redis PUBLISH -> SSE -> UI
 
-Gerçek kurlar (Frankfurter / ECB) iş günü başına bir kez yayınlandığı için,
-demo sırasında değişimi görebilmek adına varsayılan olarak gerçek kurun
-etrafında küçük bir SİMÜLE dalgalanma (±%0.3) eklenir. Kapatmak için:
---no-jitter (CLI) veya WORKER_JITTER=0 (env).
+Real rates (Frankfurter / ECB) are published once per working day, so to make
+changes visible during the demo, a small SIMULATED fluctuation (±0.3%) is added
+around the real rate by default. To disable it:
+--no-jitter (CLI) or WORKER_JITTER=0 (env).
 
-İki çalıştırma şekli:
-    python -m app.messaging.worker --interval 5        # ayrı process (lokal demo)
-    start_background_worker()                          # uygulama içinden, daemon thread
+Two ways to run:
+    python -m app.messaging.worker --interval 5        # separate process (local demo)
+    start_background_worker()                          # inside the app, daemon thread
 
-Ortam değişkenleri:
-    API_URL          API adresi            (varsayılan http://localhost:5001)
-    WORKER_INTERVAL  turlar arası saniye   (varsayılan 45)
-    WORKER_JITTER    1 = simüle dalgalanma (varsayılan 1)
+Environment variables:
+    API_URL          API address               (default http://localhost:5001)
+    WORKER_INTERVAL  seconds between rounds    (default 45)
+    WORKER_JITTER    1 = simulated fluctuation (default 1)
 """
 import argparse
 import logging
@@ -31,9 +31,9 @@ FX_URL = "https://api.frankfurter.app/latest"
 BASE = "USD"
 TARGETS = ["TRY", "EUR", "GBP", "JPY"]
 JITTER = 0.003                     # ±%0.3
-REFRESH_SECONDS = 60 * 60          # gerçek kurları saatte bir tazele
+REFRESH_SECONDS = 60 * 60          # refresh real rates once an hour
 
-# İnternet/kaynak yoksa kullanılacak yaklaşık başlangıç değerleri
+# Approximate starting values used when the internet/source is unavailable
 FALLBACK = {"TRY": 34.5, "EUR": 0.95, "GBP": 0.79, "JPY": 150.0}
 
 _thread = None
@@ -41,7 +41,7 @@ _thread_lock = threading.Lock()
 
 
 def fetch_real_rates() -> dict:
-    """Frankfurter'dan USD bazlı gerçek kurları çeker; olmazsa FALLBACK döner."""
+    """Fetches real USD-based rates from Frankfurter; returns FALLBACK on failure."""
     try:
         r = requests.get(FX_URL, params={"from": BASE, "to": ",".join(TARGETS)}, timeout=5)
         r.raise_for_status()
@@ -54,10 +54,10 @@ def fetch_real_rates() -> dict:
 
 
 def simulate(real: float) -> float:
-    """Gerçek kurun etrafında ±%0.3 simüle dalgalanma.
+    """Simulated ±0.3% fluctuation around the real rate.
 
-    Her seferinde gerçek değere göre hesaplanır, yani zamanla gerçek kurdan
-    uzaklaşmaz (random walk değil).
+    Always computed from the real value, so it never drifts away from the
+    real rate over time (not a random walk).
     """
     return real * (1 + random.uniform(-JITTER, JITTER))
 
@@ -75,7 +75,7 @@ def post_rate(api_url: str, target: str, rate: float) -> None:
 
 
 def run(api_url: str, interval: float, use_jitter: bool, stop: threading.Event = None) -> None:
-    """Ana döngü. `stop` set edilene kadar (ya da sonsuza dek) çalışır."""
+    """Main loop. Runs until `stop` is set (or forever)."""
     stop = stop or threading.Event()
     real = fetch_real_rates()
     last_refresh = time.monotonic()
@@ -86,7 +86,7 @@ def run(api_url: str, interval: float, use_jitter: bool, stop: threading.Event =
                 last_refresh = time.monotonic()
             for target, value in real.items():
                 post_rate(api_url, target, simulate(value) if use_jitter else value)
-        except Exception:                      # thread hiçbir hatada ölmesin
+        except Exception:                      # never let the thread die on an error
             log.exception("Worker round failed; will retry next round")
         stop.wait(interval)
 
@@ -97,13 +97,13 @@ def _env_bool(name: str, default: bool) -> bool:
 
 def start_background_worker(api_url: str = None, interval: float = None,
                             use_jitter: bool = None, startup_delay: float = 5.0):
-    """Worker'ı uygulama process'i içinde daemon thread olarak başlatır.
+    """Starts the worker as a daemon thread inside the app process.
 
-    Aynı process içinde birden fazla çağrılırsa yalnızca bir thread başlatır.
-    Not: gunicorn birden fazla worker process ile çalışırsa her process kendi
-    thread'ini başlatır; bu yüzden --workers 1 kullanın.
+    If called more than once in the same process, only one thread is started.
+    Note: if gunicorn runs multiple worker processes, each process starts its
+    own thread, so use --workers 1.
 
-    Döndürür: çalışan threading.Thread
+    Returns: the running threading.Thread
     """
     global _thread
     api_url = (api_url or os.getenv("API_URL", "http://localhost:5001")).rstrip("/")
@@ -115,7 +115,7 @@ def start_background_worker(api_url: str = None, interval: float = None,
             return _thread
 
         def target():
-            time.sleep(startup_delay)          # sunucunun dinlemeye başlamasını bekle
+            time.sleep(startup_delay)          # wait for the server to start listening
             log.info("Background worker started -> %s/api/rates every %ss (jitter=%s)",
                      api_url, interval, use_jitter)
             run(api_url, interval, use_jitter)

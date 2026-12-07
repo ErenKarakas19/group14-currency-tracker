@@ -1,10 +1,10 @@
-// Group 14 UI: REST (fetch) + canlı güncelleme (SSE / EventSource)
-// Not: Sunucudan/kullanıcıdan gelen hiçbir metin innerHTML ile basılmaz;
-// tüm içerik DOM düğümleri + textContent ile oluşturulur (XSS koruması).
+// Group 14 UI: REST (fetch) + live updates (SSE / EventSource)
+// Note: no text from the server or the user is ever inserted with innerHTML;
+// all content is built with DOM nodes + textContent (XSS protection).
 const $ = (id) => document.getElementById(id);
 const state = { base: "USD", rates: {}, selected: null, chart: null };
 
-// ---------- DOM yardımcısı ----------
+// ---------- DOM helper ----------
 function el(tag, { cls, text, attrs } = {}, children = []) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -18,7 +18,7 @@ function messageRow(text, cls = "muted") {
   return el("tr", {}, [el("td", { cls, text, attrs: { colspan: "4" } })]);
 }
 
-// ---------- REST yardımcıları ----------
+// ---------- REST helpers ----------
 async function api(path, options = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
   const body = await res.json().catch(() => ({}));
@@ -32,7 +32,7 @@ async function api(path, options = {}) {
 const fmtRate = (r) => Number(r).toLocaleString("en-US", { maximumFractionDigits: 6 });
 const fmtTime = (ts) => new Date(ts).toLocaleString("tr-TR");
 
-// ---------- Para birimleri ----------
+// ---------- Currencies ----------
 async function loadCurrencies() {
   const list = await api("/api/currencies");
   const select = $("base-select");
@@ -44,7 +44,7 @@ async function loadCurrencies() {
   }));
 }
 
-// ---------- Güncel kurlar tablosu ----------
+// ---------- Latest rates table ----------
 async function loadRates() {
   try {
     const data = await api(`/api/rates?base=${encodeURIComponent(state.base)}`);
@@ -93,7 +93,7 @@ function findRow(target) {
 
 function flash(tr) {
   tr.classList.remove("flash");
-  void tr.offsetWidth;            // animasyonu yeniden başlatmak için reflow
+  void tr.offsetWidth;            // force a reflow to restart the animation
   tr.classList.add("flash");
 }
 
@@ -108,7 +108,7 @@ $("base-select").addEventListener("change", (e) => {
   loadRates();
 });
 
-// ---------- Geçmiş grafiği ----------
+// ---------- History chart ----------
 function selectPair(base, target) {
   state.selected = { base, target };
   $("history-title").textContent = `${base}/${target}`;
@@ -137,7 +137,7 @@ async function loadHistory() {
 function drawChart(points, emptyText = "No history for this pair yet.") {
   $("history-empty").textContent = emptyText;
   $("history-empty").classList.toggle("hidden", points.length > 0);
-  if (typeof Chart === "undefined") {          // CDN yüklenemediyse sayfa yine çalışsın
+  if (typeof Chart === "undefined") {          // keep the page working if the CDN fails to load
     $("history-empty").textContent = "Chart library could not be loaded.";
     $("history-empty").classList.remove("hidden");
     return;
@@ -160,7 +160,7 @@ function drawChart(points, emptyText = "No history for this pair yet.") {
 
 $("range-select").addEventListener("change", loadHistory);
 
-// ---------- Kur ekleme formu (hata gösterimi dahil) ----------
+// ---------- Add-rate form (with error display) ----------
 $("rate-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = $("form-msg");
@@ -180,7 +180,7 @@ $("rate-form").addEventListener("submit", async (e) => {
   }
 });
 
-// ---------- Canlı güncellemeler (Redis Pub/Sub → SSE) ----------
+// ---------- Live updates (Redis Pub/Sub → SSE) ----------
 function logEvent(text) {
   const log = $("event-log");
   if (log.firstElementChild && log.firstElementChild.classList.contains("muted")) log.replaceChildren();
@@ -198,8 +198,8 @@ function applyLiveRate(r) {
   const change = prev ? ((r.rate - prev.rate) / prev.rate) * 100 : null;
   state.rates[r.target] = { ...r, change };
 
-  // Satırı yerinde güncelle: tabloyu baştan çizmek diğer satırların
-  // flash animasyonunu yarıda keserdi.
+  // Update the row in place: re-rendering the whole table would
+  // cut off the flash animation of the other rows.
   let row = findRow(r.target);
   if (row) fillRow(row, state.rates[r.target]);
   else { renderRates(); row = findRow(r.target); }
@@ -223,13 +223,13 @@ function connectStream() {
   });
   es.addEventListener("error", (e) => {
     if (e.data) {
-      try { logEvent(`stream error: ${JSON.parse(e.data).message}`); } catch { /* yoksay */ }
+      try { logEvent(`stream error: ${JSON.parse(e.data).message}`); } catch { /* ignore */ }
     }
-    setLive(false, "Reconnecting…");   // EventSource otomatik yeniden bağlanır
+    setLive(false, "Reconnecting…");   // EventSource reconnects automatically
   });
 }
 
-// ---------- Başlat ----------
+// ---------- Init ----------
 (async function init() {
   try { await loadCurrencies(); } catch (e) { logEvent(`Could not load currencies: ${e.message}`); }
   await loadRates();
