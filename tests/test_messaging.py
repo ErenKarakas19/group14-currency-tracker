@@ -114,7 +114,8 @@ def test_start_background_worker_starts_only_one_thread(monkeypatch):
 
 def test_run_survives_errors_and_stops(monkeypatch):
     posted, failed = [], []
-    monkeypatch.setattr(worker, "fetch_real_rates", lambda: {"TRY": 34.5})
+    monkeypatch.setattr(worker, "fetch_targets", lambda url: ["TRY"])
+    monkeypatch.setattr(worker, "fetch_real_rates", lambda codes: {"TRY": 34.5})
     def fake_post(url, t, r):
         if not failed:              # first round raises an error
             failed.append(1)
@@ -131,7 +132,8 @@ def test_run_survives_errors_and_stops(monkeypatch):
 def test_failed_refresh_keeps_last_known_rates(monkeypatch):
     """A failed hourly refresh must not replace real rates with fallback values."""
     results = iter([{"TRY": 51.0}, None])
-    monkeypatch.setattr(worker, "fetch_real_rates", lambda: next(results, None))
+    monkeypatch.setattr(worker, "fetch_targets", lambda url: ["TRY"])
+    monkeypatch.setattr(worker, "fetch_real_rates", lambda codes: next(results, None))
     monkeypatch.setattr(worker, "REFRESH_SECONDS", 0)   # refresh every round
     posted = []
     stop = threading.Event()
@@ -150,3 +152,72 @@ def test_simulate_moves_in_small_steps_and_stays_in_band():
             assert abs(new - value) <= real * (worker.STEP + worker.JITTER * worker.REVERT) + 1e-9
         assert real * (1 - worker.JITTER) <= new <= real * (1 + worker.JITTER)
         value = new
+
+
+# ---------- dynamic currency list ----------
+
+def test_sync_targets_adds_new_skips_unsupported_and_drops_removed(monkeypatch):
+    answers = {"CHF": 0.80, "XYZ": worker.UNSUPPORTED, "SEK": None}
+    calls = []
+    def fake_new_rate(code):
+        calls.append(code)
+        return answers[code]
+    monkeypatch.setattr(worker, "fetch_new_rate", fake_new_rate)
+    real, unsupported = {"TRY": 51.0, "GBP": 0.77}, set()
+
+    worker.sync_targets("http://x", real, unsupported, targets=["TRY", "CHF", "XYZ", "SEK"])
+    assert real == {"TRY": 51.0, "CHF": 0.80}       # GBP removed, CHF added, SEK not yet
+    assert unsupported == {"XYZ"}
+
+    calls.clear()
+    worker.sync_targets("http://x", real, unsupported, targets=["TRY", "CHF", "XYZ", "SEK"])
+    assert calls == ["SEK"]        # XYZ is not asked again, SEK (temporary failure) is retried
+
+
+def test_sync_targets_keeps_everything_when_api_is_down(monkeypatch):
+    monkeypatch.setattr(worker, "fetch_targets", lambda url: None)
+    real = {"TRY": 51.0}
+    worker.sync_targets("http://x", real, set())
+    assert real == {"TRY": 51.0}
+
+
+def test_run_picks_up_a_currency_added_through_the_api(monkeypatch):
+    rounds = iter([["TRY"], ["TRY"], ["TRY", "CHF"]])
+    monkeypatch.setattr(worker, "fetch_targets", lambda url: next(rounds, ["TRY", "CHF"]))
+    monkeypatch.setattr(worker, "fetch_real_rates", lambda codes: {"TRY": 51.0})
+    monkeypatch.setattr(worker, "fetch_new_rate", lambda code: 0.80)
+    posted = []
+    monkeypatch.setattr(worker, "post_rate", lambda url, t, r: posted.append((t, r)))
+    stop = threading.Event()
+    th = threading.Thread(target=worker.run, args=("http://x", 0.05, False, stop))
+    th.start(); time.sleep(0.3); stop.set(); th.join(1)
+    assert ("TRY", 51.0) in posted and ("CHF", 0.80) in posted
+    assert posted.index(("CHF", 0.80)) > posted.index(("TRY", 51.0))   # CHF only after it was added
+
+
+class _Resp:
+    def __init__(self, status, data=None):
+        self.status_code, self._data = status, data
+    def json(self):
+        return self._data
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise worker.requests.HTTPError(str(self.status_code))
+
+
+def test_fetch_new_rate_maps_frankfurter_answers(monkeypatch):
+    monkeypatch.setattr(worker.requests, "get", lambda *a, **k: _Resp(200, {"rates": {"CHF": 0.8}}))
+    assert worker.fetch_new_rate("CHF") == 0.8
+    monkeypatch.setattr(worker.requests, "get", lambda *a, **k: _Resp(404, {"message": "not found"}))
+    assert worker.fetch_new_rate("XYZ") is worker.UNSUPPORTED
+    monkeypatch.setattr(worker.requests, "get", lambda *a, **k: _Resp(503))
+    assert worker.fetch_new_rate("CHF") is None
+
+
+def test_fetch_targets_excludes_base_and_handles_errors(monkeypatch):
+    data = [{"code": "EUR", "name": "Euro"}, {"code": "USD", "name": "US Dollar"}]
+    monkeypatch.setattr(worker.requests, "get", lambda *a, **k: _Resp(200, data))
+    assert worker.fetch_targets("http://x") == ["EUR"]
+    def boom(*a, **k): raise worker.requests.ConnectionError("down")
+    monkeypatch.setattr(worker.requests, "get", boom)
+    assert worker.fetch_targets("http://x") is None

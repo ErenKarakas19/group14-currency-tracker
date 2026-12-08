@@ -2,6 +2,10 @@
 
 Flow: worker -> POST /api/rates -> saved to DB -> Redis PUBLISH -> SSE -> UI
 
+The list of target currencies is read from GET /api/currencies every round, so a
+currency added through the UI gets live rates from the next round on. A code that
+Frankfurter does not support is skipped.
+
 Real rates (Frankfurter / ECB) are published once per working day, so to make
 changes visible during the demo, a small SIMULATED fluctuation (±0.3%) is added
 around the real rate by default. To disable it:
@@ -29,7 +33,7 @@ log = logging.getLogger("worker")
 
 FX_URL = "https://api.frankfurter.dev/v1/latest"
 BASE = "USD"
-TARGETS = ["TRY", "EUR", "GBP", "JPY"]
+TARGETS = ["TRY", "EUR", "GBP", "JPY"]   # used only if the API cannot be reached at startup
 JITTER = 0.003                     # ±%0.3
 REFRESH_SECONDS = 60 * 60          # refresh real rates once an hour
 
@@ -41,17 +45,79 @@ _thread = None
 _thread_lock = threading.Lock()
 
 
-def fetch_real_rates():
-    """Fetches real USD-based rates from Frankfurter; returns None on failure."""
+def fetch_real_rates(codes):
+    """Fetches real USD-based rates for `codes` from Frankfurter; returns None on failure."""
+    codes = [c for c in codes if c != BASE]
+    if not codes:
+        return {}
     try:
-        r = requests.get(FX_URL, params={"from": BASE, "to": ",".join(TARGETS)}, timeout=5)
+        r = requests.get(FX_URL, params={"from": BASE, "to": ",".join(codes)}, timeout=5)
         r.raise_for_status()
         rates = r.json()["rates"]
         log.info("Fetched real rates: %s", rates)
-        return {t: float(rates[t]) for t in TARGETS if t in rates} or None
+        return {c: float(rates[c]) for c in codes if c in rates} or None
     except (requests.RequestException, KeyError, ValueError) as e:
         log.warning("Could not fetch real rates (%s)", e)
         return None
+
+
+UNSUPPORTED = object()             # marker: Frankfurter does not know this code
+
+
+def fetch_new_rate(code):
+    """Fetches the real rate of one new currency.
+
+    Returns the rate, UNSUPPORTED if Frankfurter rejects the code (4xx), or None
+    on a temporary problem (network error, 5xx) so it is retried next round.
+    """
+    try:
+        r = requests.get(FX_URL, params={"from": BASE, "to": code}, timeout=5)
+        if 400 <= r.status_code < 500:
+            return UNSUPPORTED
+        r.raise_for_status()
+        rate = r.json()["rates"].get(code)
+        return float(rate) if rate is not None else UNSUPPORTED
+    except (requests.RequestException, KeyError, ValueError) as e:
+        log.warning("Could not fetch rate for %s (%s)", code, e)
+        return None
+
+
+def fetch_targets(api_url: str):
+    """Returns the currency codes from GET /api/currencies (without BASE), or None on failure."""
+    try:
+        r = requests.get(f"{api_url}/api/currencies", timeout=5)
+        r.raise_for_status()
+        return [c["code"] for c in r.json() if c.get("code") and c["code"] != BASE]
+    except (requests.RequestException, KeyError, ValueError, TypeError) as e:
+        log.warning("Could not read currencies from the API (%s)", e)
+        return None
+
+
+def sync_targets(api_url: str, real: dict, unsupported: set, targets=None) -> None:
+    """Brings `real` in line with the currencies in the API.
+
+    New codes get their real rate right away; unsupported ones are remembered and
+    skipped; removed codes are dropped. If the API cannot be reached, nothing changes.
+    """
+    targets = fetch_targets(api_url) if targets is None else targets
+    if targets is None:
+        return
+    for code in list(real):
+        if code not in targets:
+            del real[code]
+    for code in targets:
+        if code in real or code in unsupported:
+            continue
+        rate = fetch_new_rate(code)
+        if rate is UNSUPPORTED:
+            unsupported.add(code)
+            log.info("Skipping %s: not supported by Frankfurter", code)
+        elif rate is None:
+            if code in FALLBACK:       # known code, temporary failure: start from fallback
+                real[code] = FALLBACK[code]
+        else:
+            real[code] = rate
+            log.info("Added %s/%s = %s", BASE, code, rate)
 
 
 STEP = 0.0005                      # max ±0.05% change per round
@@ -85,20 +151,27 @@ def post_rate(api_url: str, target: str, rate: float) -> None:
 def run(api_url: str, interval: float, use_jitter: bool, stop: threading.Event = None) -> None:
     """Main loop. Runs until `stop` is set (or forever)."""
     stop = stop or threading.Event()
-    real = fetch_real_rates()
-    if real is None:
+    real, unsupported = {}, set()
+    targets = fetch_targets(api_url)
+    if targets is None:
+        log.warning("API not reachable yet; starting with the default currencies")
+        targets = list(TARGETS)
+    fresh = fetch_real_rates(targets)
+    if fresh is None:
         log.warning("Starting with fallback values")
-        real = dict(FALLBACK)
+        fresh = {c: FALLBACK[c] for c in targets if c in FALLBACK}
+    real.update(fresh)
     last_refresh = time.monotonic()
     current = {}                       # last simulated value per target
     while not stop.is_set():
         try:
+            sync_targets(api_url, real, unsupported)
             if time.monotonic() - last_refresh >= REFRESH_SECONDS:
-                fresh = fetch_real_rates()
+                fresh = fetch_real_rates(list(real))
                 if fresh:            # on failure keep the last known rates (no jump)
                     real.update(fresh)
                 last_refresh = time.monotonic()
-            for target, value in real.items():
+            for target, value in list(real.items()):
                 rate = simulate(value, current.get(target)) if use_jitter else value
                 current[target] = rate
                 post_rate(api_url, target, rate)

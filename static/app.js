@@ -182,6 +182,26 @@ $("rate-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------- Add-currency form ----------
+$("currency-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("currency-msg");
+  const payload = {
+    code: $("c-code").value.trim().toUpperCase(),
+    name: $("c-name").value.trim(),
+  };
+  try {
+    const created = await api("/api/currencies", { method: "POST", body: JSON.stringify(payload) });
+    msg.className = "msg ok";
+    msg.textContent = `Added ${created.code} · ${created.name}`;
+    $("currency-form").reset();
+    await loadCurrencies();            // new code appears in the Base list
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = `Error: ${err.message}`;
+  }
+});
+
 // ---------- Live updates (Redis Pub/Sub → SSE) ----------
 function logEvent(text) {
   const log = $("event-log");

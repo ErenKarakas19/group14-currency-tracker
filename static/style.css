@@ -14,7 +14,9 @@ main { max-width: 1100px; margin: 24px auto; padding: 0 16px; display: grid; gri
 label { font-size: 13px; color: var(--muted); display: inline-flex; flex-direction: column; gap: 4px; }
 select, input { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: #fff; }
 input { width: 110px; text-transform: uppercase; }
-#f-rate { text-transform: none; }
+#f-rate, #c-name { text-transform: none; }
+#c-name { width: 180px; }
+.sub-head { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; }
 th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
