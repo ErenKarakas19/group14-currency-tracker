@@ -139,3 +139,14 @@ def test_failed_refresh_keeps_last_known_rates(monkeypatch):
     th = threading.Thread(target=worker.run, args=("http://x", 0.05, False, stop))
     th.start(); time.sleep(0.25); stop.set(); th.join(1)
     assert posted and all(r == 51.0 for r in posted)
+
+
+def test_simulate_moves_in_small_steps_and_stays_in_band():
+    """Consecutive simulated values change by at most ~STEP and never leave ±JITTER."""
+    real, value = 100.0, None
+    for _ in range(2000):
+        new = worker.simulate(real, value)
+        if value is not None:
+            assert abs(new - value) <= real * (worker.STEP + worker.JITTER * worker.REVERT) + 1e-9
+        assert real * (1 - worker.JITTER) <= new <= real * (1 + worker.JITTER)
+        value = new

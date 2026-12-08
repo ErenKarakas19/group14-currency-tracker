@@ -54,13 +54,20 @@ def fetch_real_rates():
         return None
 
 
-def simulate(real: float) -> float:
-    """Simulated ±0.3% fluctuation around the real rate.
+STEP = 0.0005                      # max ±0.05% change per round
+REVERT = 0.1                       # pull back towards the real rate each round
 
-    Always computed from the real value, so it never drifts away from the
-    real rate over time (not a random walk).
+
+def simulate(real: float, previous: float = None) -> float:
+    """Simulated fluctuation around the real rate.
+
+    Each value is a small step from the previous one (so the chart moves smoothly
+    like a real market), pulled back towards the real rate and always kept within
+    ±JITTER of it, so it never drifts away over time.
     """
-    return real * (1 + random.uniform(-JITTER, JITTER))
+    prev = real if previous is None else previous
+    value = prev + (real - prev) * REVERT + real * random.uniform(-STEP, STEP)
+    return min(max(value, real * (1 - JITTER)), real * (1 + JITTER))
 
 
 def post_rate(api_url: str, target: str, rate: float) -> None:
@@ -83,6 +90,7 @@ def run(api_url: str, interval: float, use_jitter: bool, stop: threading.Event =
         log.warning("Starting with fallback values")
         real = dict(FALLBACK)
     last_refresh = time.monotonic()
+    current = {}                       # last simulated value per target
     while not stop.is_set():
         try:
             if time.monotonic() - last_refresh >= REFRESH_SECONDS:
@@ -91,7 +99,9 @@ def run(api_url: str, interval: float, use_jitter: bool, stop: threading.Event =
                     real.update(fresh)
                 last_refresh = time.monotonic()
             for target, value in real.items():
-                post_rate(api_url, target, simulate(value) if use_jitter else value)
+                rate = simulate(value, current.get(target)) if use_jitter else value
+                current[target] = rate
+                post_rate(api_url, target, rate)
         except Exception:                      # never let the thread die on an error
             log.exception("Worker round failed; will retry next round")
         stop.wait(interval)

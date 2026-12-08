@@ -121,11 +121,13 @@ async function loadHistory() {
   if (!state.selected) return;
   const { base, target } = state.selected;
   const range = $("range-select").value;
-  let qs = "";
+  // Only the most recent points: the worker adds a rate every 45 s,
+  // so a long history would turn the chart into noise.
+  const params = new URLSearchParams({ limit: "60" });
   if (range !== "all") {
-    const from = new Date(Date.now() - Number(range) * 86400000).toISOString();
-    qs = `?from=${encodeURIComponent(from)}`;
+    params.set("from", new Date(Date.now() - Number(range) * 86400000).toISOString());
   }
+  const qs = `?${params}`;
   try {
     const data = await api(`/api/rates/${encodeURIComponent(base)}/${encodeURIComponent(target)}/history${qs}`);
     drawChart(data.history);
@@ -147,7 +149,7 @@ function drawChart(points, emptyText = "No history for this pair yet.") {
   if (!state.chart) {
     state.chart = new Chart($("history-chart"), {
       type: "line",
-      data: { labels, datasets: [{ data: values, borderColor: "#2557d6", backgroundColor: "rgba(37,87,214,.08)", fill: true, tension: 0.25, pointRadius: 2 }] },
+      data: { labels, datasets: [{ data: values, borderColor: "#2557d6", backgroundColor: "rgba(37,87,214,.08)", fill: true, tension: 0.25, pointRadius: 0, pointHoverRadius: 4 }] },
       options: { maintainAspectRatio: false, animation: false, plugins: { legend: { display: false } },
                  scales: { x: { ticks: { maxTicksLimit: 6 } } } },
     });
